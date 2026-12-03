@@ -2,18 +2,40 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>キャンバスクエスト</title>
 <style>
-body { background:#000; color:#fff; margin:0; text-align:center; font-family:monospace; }
-canvas { image-rendering:pixelated; width:768px; height:720px; max-width:100%; height:auto; margin-top:10px; border:4px solid #333; }
+body { background:#000; color:#fff; margin:0; text-align:center; font-family:monospace; touch-action:manipulation; }
+/* 2026/12 がめんの たかさにも あわせる（したに ボタンを おくので） */
+canvas { image-rendering:pixelated; width:min(768px, 100%, calc((100vh - 230px) * 512 / 480)); min-width:280px; max-width:100%; height:auto; margin-top:10px; border:4px solid #333; box-sizing:border-box; }
 #wrap { display:flex; justify-content:center; align-items:center; gap:20px; flex-wrap:wrap; margin-top:10px; }
 #wrap canvas { margin-top:0; }
+#center { display:flex; flex-direction:column; align-items:center; width:min(768px, 100%); }
 .side { width:190px; text-align:left; font-size:14px; color:#bbb; line-height:1.6; }
 .side h3 { font-size:14px; color:#fc0; margin:0 0 8px; letter-spacing:.1em; }
 .side dl { margin:0; }
 .side dt { color:#fff; font-weight:bold; margin-top:10px; }
 .side dd { margin:0 0 0 12px; }
 .side input { width:150px; }
+/* 2026/12 マウス・タッチの ボタン */
+#pad { display:flex; justify-content:space-between; align-items:center; width:100%; max-width:600px; margin-top:10px; padding:0 10px; box-sizing:border-box; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+#dpad { position:relative; width:168px; height:168px; flex:none; touch-action:none; cursor:pointer; }
+#dpad .k { position:absolute; width:56px; height:56px; box-sizing:border-box; background:#333; border:2px solid #666; border-radius:8px; color:#ccc; font-size:22px; display:flex; align-items:center; justify-content:center; pointer-events:none; }
+#dpad .hub { left:56px; top:56px; background:#222; border-color:#444; }
+#dpad .up { left:56px; top:0; } #dpad .down { left:56px; top:112px; } #dpad .left { left:0; top:56px; } #dpad .right { left:112px; top:56px; }
+#btns { display:flex; gap:14px; align-items:center; }
+.pb { width:76px; height:76px; border-radius:50%; box-sizing:border-box; background:#333; border:2px solid #666; color:#fff; font-size:20px; font-weight:bold; display:flex; flex-direction:column; align-items:center; justify-content:center; touch-action:none; cursor:pointer; line-height:1.2; }
+.pb small { font-size:11px; font-weight:normal; color:#ddd; }
+#bA { background:#933; border-color:#c66; margin-top:-36px; }
+#bB { background:#334; border-color:#669; }
+#bDash { width:64px; height:40px; border-radius:20px; font-size:13px; }
+#dpad .k.on, .pb.on { background:#fc0; border-color:#fe8; color:#000; }
+.pb.on small { color:#000; }
+@media (max-width: 900px) {
+  #wrap { gap:10px; }
+  #center { order:1; }
+  .side { order:2; width:auto; min-width:150px; }
+}
 </style>
 </head>
 <body>
@@ -24,9 +46,24 @@ canvas { image-rendering:pixelated; width:768px; height:720px; max-width:100%; h
 <dt>やじるし</dt><dd>いどう・えらぶ</dd>
 <dt>Z / Enter / スペース</dt><dd>けってい・コマンド</dd>
 <dt>X / Esc</dt><dd>もどる</dd>
+<dt>Shift</dt><dd>ダッシュ</dd>
+<dt>がめんの ボタン</dt><dd>マウスや タッチでも おなじ ように うごかせる</dd>
 </dl>
 </div>
+<div id="center">
 <canvas id="c" width="512" height="480"></canvas>
+<!-- 2026/12 マウス・タッチの ボタン。おすと キーボードと おなじ キーが はいる -->
+<div id="pad">
+  <div id="dpad" aria-label="じゅうじキー">
+    <div class="k up">▲</div><div class="k left">◀</div><div class="k hub"></div><div class="k right">▶</div><div class="k down">▼</div>
+  </div>
+  <div id="btns">
+    <div id="bDash" class="pb" aria-label="ダッシュ">ダッシュ</div>
+    <div id="bB" class="pb" data-key="x" aria-label="もどる">B<small>もどる</small></div>
+    <div id="bA" class="pb" data-key="z" aria-label="けってい">A<small>けってい</small></div>
+  </div>
+</div>
+</div>
 <div class="side">
 <h3>おと</h3>
 <dl>
@@ -4185,6 +4222,212 @@ setInterval(function () {
   bgmFor();
   draw();
 }, 33);
+</script>
+
+<script>
+// ------------------------------------------------------------
+// マウス・タッチの ボタン（2026/12）
+// おすと キーボードと おなじ キーを document.onkeydown / onkeyup に わたす。ゲームの しょりは かえない
+//   じゅうじキー → ArrowUp / ArrowDown / ArrowLeft / ArrowRight
+//   A → "z"（けってい）  B → "x"（もどる）  ダッシュ → Shift を おしている ことに する（おすたびに オン・オフ）
+// おしつづけると キーボードの ように くりかえす（やじるし と、ミニゲームの なかの A・B）
+// ------------------------------------------------------------
+var padDash = 0;          // ダッシュ（Shift）が オンか
+var padHeld = {};         // いま おしている キー
+var padTimers = {};       // くりかえしの タイマー
+var PAD_DELAY = 300, PAD_REPEAT = 70;   // くりかえす までの じかんと かんかく（ミリびょう）
+var PAD_WALK = 20;        // フィールドや まちを あるく ときは こまかく おくる（あるく はやさは もとの 110ms／ダッシュ 55ms の しかけで きまる）
+var padBtnPtr = {};       // A・B を おしている ゆび（ボタンごと）
+
+function padEvent(key) { return { key: key, target: null, shiftKey: !!padDash, preventDefault: function () { } }; }
+function padRepeatOk(key) { return key.indexOf("Arrow") == 0 || mode == "mg"; }
+function padWalking(key) {   // みらいのまち（3D）の ←→ は まつ じかんが ない ので こまかく おくらない
+  if (key.indexOf("Arrow") != 0 || mode != "map") return false;
+  return MAPS[area].kind != "3d" || key == "ArrowUp" || key == "ArrowDown";
+}
+function padDown(key) {
+  if (padHeld[key]) return;
+  padHeld[key] = 1;
+  document.onkeydown(padEvent(key));
+  clearTimeout(padTimers[key]);
+  padTimers[key] = setTimeout(function rep() {
+    if (!padHeld[key]) return;
+    if (padRepeatOk(key)) document.onkeydown(padEvent(key));
+    padTimers[key] = setTimeout(rep, padWalking(key) ? PAD_WALK : PAD_REPEAT);
+  }, padWalking(key) ? PAD_WALK : PAD_DELAY);
+}
+function padUp(key) {
+  if (!padHeld[key]) return;
+  padHeld[key] = 0;
+  clearTimeout(padTimers[key]);
+  document.onkeyup(padEvent(key));
+}
+function padReleaseAll() {
+  for (var k in padHeld) padUp(k);
+  var on = document.querySelectorAll("#pad .on");
+  for (var i = 0; i < on.length; i++) if (on[i].id != "bDash") on[i].classList.remove("on");
+  dpadPtr = {}; padBtnPtr = {};
+}
+// じゅうじキーの どこを おしたか（まんなかからの ずれ dx, dy。r は はんけい）
+function padDirAt(dx, dy, r) {
+  if (Math.sqrt(dx * dx + dy * dy) < r * 0.2) return "";
+  if (Math.abs(dx) > Math.abs(dy)) return dx < 0 ? "ArrowLeft" : "ArrowRight";
+  return dy < 0 ? "ArrowUp" : "ArrowDown";
+}
+// タッチで おすと ブラウザが まだ おとを だせない ことが あるので、はなした ときにも おとを はじめる
+function padAudio() { audioInit(); if (AC && AC.state == "suspended") AC.resume(); }
+
+var dpadEl = document.getElementById("dpad");
+var dpadPtr = {};         // ゆびごと（pointerId）に おしている むき
+var DPAD_CLS = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
+function dpadShow() {
+  var on = {};
+  for (var id in dpadPtr) if (dpadPtr[id]) on[dpadPtr[id]] = 1;
+  for (var k in DPAD_CLS) dpadEl.querySelector("." + DPAD_CLS[k]).classList.toggle("on", !!on[k]);
+}
+function dpadSet(id, key) {
+  var old = dpadPtr[id] || "";
+  if (old == key) return;
+  dpadPtr[id] = key;
+  var still = false;
+  for (var o in dpadPtr) if (dpadPtr[o] == old) still = true;   // ほかの ゆびが おなじ むきを おしていれば はなさない
+  if (old && !still) padUp(old);
+  if (key) padDown(key);
+  dpadShow();
+}
+function dpadKeyOf(e) {
+  var b = dpadEl.getBoundingClientRect();
+  return padDirAt(e.clientX - (b.left + b.width / 2), e.clientY - (b.top + b.height / 2), b.width / 2);
+}
+dpadEl.addEventListener("pointerdown", function (e) {
+  if (e.button > 0) return;
+  e.preventDefault();
+  try { dpadEl.setPointerCapture(e.pointerId); } catch (er) { }
+  dpadSet(e.pointerId, dpadKeyOf(e));
+});
+dpadEl.addEventListener("pointermove", function (e) { if (e.pointerId in dpadPtr) dpadSet(e.pointerId, dpadKeyOf(e)); });
+function dpadEnd(e) { if (!(e.pointerId in dpadPtr)) return; dpadSet(e.pointerId, ""); delete dpadPtr[e.pointerId]; padAudio(); }
+dpadEl.addEventListener("pointerup", dpadEnd);
+dpadEl.addEventListener("pointercancel", dpadEnd);
+dpadEl.addEventListener("lostpointercapture", dpadEnd);
+
+["bA", "bB"].forEach(function (id) {
+  var el = document.getElementById(id), key = el.getAttribute("data-key");
+  function ptr() { return padBtnPtr[id] || (padBtnPtr[id] = {}); }   // padReleaseAll() で からに なる
+  el.addEventListener("pointerdown", function (e) {
+    if (e.button > 0) return;
+    e.preventDefault();
+    try { el.setPointerCapture(e.pointerId); } catch (er) { }
+    ptr()[e.pointerId] = 1; el.classList.add("on"); padDown(key);
+  });
+  function end(e) {
+    if (!ptr()[e.pointerId]) return;
+    delete ptr()[e.pointerId];
+    if (Object.keys(ptr()).length == 0) { el.classList.remove("on"); padUp(key); }
+    padAudio();
+  }
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
+  el.addEventListener("lostpointercapture", end);
+});
+
+var dashEl = document.getElementById("bDash");
+dashEl.addEventListener("pointerdown", function (e) {
+  if (e.button > 0) return;
+  e.preventDefault();
+  padDash = 1 - padDash;
+  dashEl.classList.toggle("on", !!padDash);
+});
+dashEl.addEventListener("pointerup", padAudio);
+
+document.getElementById("pad").addEventListener("contextmenu", function (e) { e.preventDefault(); });   // ながおしの メニューを ださない
+window.addEventListener("blur", padReleaseAll);
+document.addEventListener("visibilitychange", function () { if (document.hidden) padReleaseAll(); });
+
+// ------------------------------------------------------------
+// テスト（URL の すえに #test を つけて ひらくと はしる）
+// ------------------------------------------------------------
+function runTests() {
+  var res = [], ok = 0, n = 0;
+  function t(name, fn) {
+    n++;
+    var r;
+    try { r = fn(); } catch (e) { r = "エラー: " + e.message; }
+    if (r === true) { ok++; res.push("OK  " + name); } else res.push("NG  " + name + "（" + r + "）");
+    reset();
+  }
+  function eq(a, b) { return a === b ? true : "きたい " + JSON.stringify(b) + " / じっさい " + JSON.stringify(a); }
+  function reset() { padReleaseAll(); padDash = 0; dashEl.classList.remove("on"); msgs = []; msgShown = 0; fxDark = 0; mode = "title"; sel = 0; held = {}; }
+  function tap(key) { padDown(key); padUp(key); }
+  reset();
+
+  t("じゅうじキー: まんなかは なにも おさない", function () { return eq(padDirAt(2, -3, 84), ""); });
+  t("じゅうじキー: うえ・した・ひだり・みぎ", function () {
+    return eq([padDirAt(0, -60, 84), padDirAt(5, 60, 84), padDirAt(-60, 10, 84), padDirAt(60, -10, 84)].join(","), "ArrowUp,ArrowDown,ArrowLeft,ArrowRight");
+  });
+  t("タイトルで ▼ を おすと カーソルが したへ", function () { tap("ArrowDown"); return eq(sel, 1); });
+  t("タイトルで ▲ を おすと いちばん したへ まわる", function () { tap("ArrowUp"); return eq(sel, 2); });
+  t("タイトルで A を おすと なまえを いれる がめんへ", function () { tap("z"); return eq(mode, "name"); });
+  t("なまえの がめんで B を おすと 1もじ けす", function () { mode = "name"; nameText = "あい"; tap("x"); return eq(nameText, "あ"); });
+  t("メッセージは A で おくる", function () { mode = "map"; msg("いち"); msg("に"); msgShown = 99; tap("z"); return eq(msgs.length == 1 && msgs[0].t, "に"); });
+  t("ダッシュが オンなら Shift を おしている ことに なる", function () {
+    var off = padEvent("ArrowUp").shiftKey; padDash = 1; var on = padEvent("ArrowUp").shiftKey;
+    return eq([off, on].join(","), "false,true");
+  });
+  t("ダッシュで あるく かんかくが みじかく なる（Shift と おなじ）", function () {
+    mode = "map"; area = "townA"; px = 13; py = 20; dir = 1; lastMove = Date.now() - 80;
+    tap("ArrowUp"); var y1 = py;               // 80ms しか たっていないので うごかない
+    padDash = 1; lastMove = Date.now() - 80;
+    tap("ArrowUp"); var y2 = py;               // ダッシュなら 55ms で うごける
+    return eq([y1, y2].join(","), "20,19");
+  });
+  t("ミニゲームでは おしている あいだ held に はいる", function () {
+    mode = "mg"; mgOver = 0; mgKind = "catch"; padDown("ArrowLeft");
+    var a = held.ArrowLeft; padUp("ArrowLeft");
+    return eq([a, held.ArrowLeft].join(","), "1,0");
+  });
+  t("やじるしは くりかえす。A は ミニゲームの ときだけ くりかえす", function () {
+    var a = padRepeatOk("ArrowUp"), b = padRepeatOk("z"); mode = "mg"; var c = padRepeatOk("z");
+    return eq([a, b, c].join(","), "true,false,true");
+  });
+  t("あるく ときだけ こまかく くりかえす（3D の ←→ は のぞく）", function () {
+    var a = padWalking("ArrowUp");                       // タイトル
+    mode = "map"; area = "townA"; var b = padWalking("ArrowUp"), c = padWalking("z");
+    area = "town3d"; var d = padWalking("ArrowLeft"), e = padWalking("ArrowDown");
+    area = "townA";
+    return eq([a, b, c, d, e].join(","), "false,true,false,false,true");
+  });
+  t("あるく ときの くりかえしは もとの あるく かんかく（110ms）より みじかい", function () { return eq(PAD_WALK < 55 && PAD_WALK > 0, true); });
+  t("ぜんぶ はなすと A・B の ゆびの きろくも きえる", function () { padBtnPtr.bA = { 5: 1 }; padReleaseAll(); return eq(JSON.stringify(padBtnPtr), "{}"); });
+  t("やどやで ねている あいだは うけつけない", function () { fxDark = 10; tap("z"); return eq(mode, "title"); });
+  t("ぜんぶ はなすと おしている キーが のこらない", function () {
+    padDown("ArrowUp"); padDown("z"); padReleaseAll();
+    var left = []; for (var k in padHeld) if (padHeld[k]) left.push(k);
+    return eq(left.join(","), "");
+  });
+  t("キーボードは いままで どおり（Z で けってい）", function () {
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "z" }));
+    return eq(mode, "name");
+  });
+  t("ボタンが がめんに ある", function () {
+    var miss = ["dpad", "bA", "bB", "bDash"].filter(function (id) { return !document.getElementById(id); });
+    return eq(miss.join(","), "");
+  });
+  t("つかっていない コードを けした（TOWER_OLD・calcDamageOld）", function () { return eq(typeof TOWER_OLD + "," + typeof calcDamageOld, "undefined,undefined"); });
+  t("つかっている EVENT_MODE は のこっている", function () { return eq(EVENT_MODE, 0); });
+
+  area = "townA"; px = 9; py = 14; dir = 0;   // はじめの あたいに もどす
+  var head = "テスト " + ok + " / " + n + " OK" + (ok == n ? "" : "　（NG が あります）");
+  var out = document.createElement("pre");
+  out.id = "testOut";
+  out.style.cssText = "position:fixed;left:8px;top:8px;z-index:9;max-width:calc(100% - 16px);max-height:calc(100% - 16px);overflow:auto;margin:0;padding:12px;background:rgba(0,0,0,.9);border:2px solid " + (ok == n ? "#3c3" : "#e33") + ";color:#fff;text-align:left;font-size:13px;white-space:pre-wrap;";
+  out.textContent = head + "\n\n" + res.join("\n") + "\n\n（クリックで とじる。あそぶ ときは #test を はずして よみこみなおす）";
+  out.onclick = function () { out.remove(); };
+  document.body.appendChild(out);
+  if (window.console) console.log(head + "\n" + res.join("\n"));
+  return { ok: ok, n: n, res: res };
+}
+if (location.hash == "#test") runTests();
 </script>
 </body>
 </html>
